@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>FarmConnect</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  <!-- Firebase -->
+  <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-auth.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-firestore.js"></script>
+
+  <style>
+    body { margin:0; font-family:Segoe UI; background:#eef2f7; }
+    .app { max-width:420px; margin:auto; padding:20px; }
+    .hidden { display:none; }
+
+    .card {
+      background:white;
+      padding:15px;
+      margin:12px 0;
+      border-radius:15px;
+      box-shadow:0 5px 15px rgba(0,0,0,0.1);
+    }
+
+    input, select {
+      width:100%;
+      padding:12px;
+      margin:6px 0;
+      border-radius:10px;
+      border:1px solid #ccc;
+    }
+
+    button {
+      width:100%;
+      padding:12px;
+      margin:8px 0;
+      border:none;
+      border-radius:10px;
+      background:#2e7d32;
+      color:white;
+      font-size:15px;
+    }
+
+    .logout { background:red; width:auto; padding:6px 12px; }
+
+    .topbar {
+      display:flex;
+      justify-content:space-between;
+      align-items:center;
+    }
+
+    img {
+      width:100%;
+      height:150px;
+      object-fit:cover;
+      border-radius:10px;
+    }
+
+    .price { color:green; font-weight:bold; }
+  </style>
+</head>
+
+<body>
+
+<div class="app">
+
+<!-- AUTH -->
+<div id="auth">
+  <h2>🌱 FarmConnect</h2>
+
+  <div class="card">
+    <input id="email" placeholder="Email">
+    
+    <div style="position:relative;">
+      <input id="password" type="password" placeholder="Password">
+      <span onclick="togglePassword()" style="position:absolute; right:10px; top:12px; cursor:pointer;">👁️</span>
+    </div>
+
+    <select id="role">
+      <option value="customer">Customer</option>
+      <option value="farmer">Farmer</option>
+    </select>
+
+    <input id="location" placeholder="City">
+
+    <button onclick="signup()">Sign Up</button>
+    <button onclick="login()">Login</button>
+    <button onclick="forgotPassword()">Forgot Password</button>
+  </div>
+</div>
+
+<!-- FARMER -->
+<div id="farmer" class="hidden">
+  <div class="topbar">
+    <h3>Farmer Dashboard 🌾</h3>
+    <button class="logout" onclick="logout()">Logout</button>
+  </div>
+
+  <div class="card">
+    <input id="pname" placeholder="Product name">
+    <input id="pprice" placeholder="Price per kg">
+    <input id="pqty" placeholder="Quantity">
+    <input id="plocation" placeholder="City">
+    <input type="file" id="pimage">
+
+    <button onclick="addProduct()">Add Product</button>
+  </div>
+
+  <h3>Your Products</h3>
+  <div id="farmerList"></div>
+
+  <h3>📦 Orders Received</h3>
+  <div id="orderList"></div>
+</div>
+
+<!-- CUSTOMER -->
+<div id="customer" class="hidden">
+  <div class="topbar">
+    <h3>Marketplace 🛒</h3>
+    <button class="logout" onclick="logout()">Logout</button>
+  </div>
+
+  <!-- NEW -->
+  <button onclick="loadMyOrders()">My Orders</button>
+  <div id="myOrders"></div>
+
+  <input id="searchLocation" placeholder="Search city">
+  <button onclick="filterProducts()">Find Nearby</button>
+
+  <div id="productList"></div>
+
+  <h3>🛍️ Cart</h3>
+  <div id="cartUI"></div>
+  <p id="totalPrice"></p>
+
+  <div class="card">
+    <h4>Delivery Address</h4>
+    <input id="address" placeholder="Full Address">
+    <input id="phone" placeholder="Phone Number">
+  </div>
+
+  <button onclick="placeOrder()">Place Order</button>
+</div>
+
+</div>
+
+<script>
+var firebaseConfig = {
+  apiKey: "AIzaSyATxb5ASpMm6V2sN5o6VYbueps1OgDtGjA",
+  authDomain: "farmconnect-f2ba3.firebaseapp.com",
+  projectId: "farmconnect-f2ba3"
+};
+
+firebase.initializeApp(firebaseConfig);
+
+const auth = firebase.auth();
+const db = firebase.firestore();
+
+let cart = [];
+
+// PASSWORD TOGGLE
+function togglePassword(){
+  password.type = password.type === "password" ? "text" : "password";
+}
+
+// SIGNUP
+function signup(){
+  const selectedRole = document.getElementById("role").value;
+
+  auth.createUserWithEmailAndPassword(email.value, password.value)
+  .then(cred=>{
+    return db.collection("users").doc(cred.user.uid).set({
+      role: selectedRole,
+      location: location.value
+    });
+  })
+  .then(()=>alert("Signup success"))
+  .catch(e=>alert(e.message));
+}
+
+// LOGIN
+function login(){
+  auth.signInWithEmailAndPassword(email.value, password.value)
+  .then(()=>alert("Login successful"))
+  .catch(e=>alert(e.message));
+}
+
+// AUTO LOGIN
+auth.onAuthStateChanged(user=>{
+  if(user){
+    document.getElementById("auth").style.display="none";
+
+    db.collection("users").doc(user.uid).get().then(doc=>{
+      let data = doc.data() || {role:"customer"};
+
+      if(data.role==="farmer"){
+        farmer.classList.remove("hidden");
+        loadFarmer();
+        loadOrders();
+      } else {
+        customer.classList.remove("hidden");
+        loadProducts();
+      }
+    });
+  }
+});
+
+// FORGOT PASSWORD
+function forgotPassword(){
+  auth.sendPasswordResetEmail(email.value)
+  .then(()=>alert("Reset email sent"))
+  .catch(e=>alert(e.message));
+}
+
+// LOGOUT
+function logout(){
+  auth.signOut();
+  location.reload();
+}
+
+// IMAGE
+function getBase64(file){
+  return new Promise(resolve=>{
+    let reader = new FileReader();
+    reader.readAsDataURL(file);
+    reader.onload = ()=>resolve(reader.result);
+  });
+}
+
+// ADD PRODUCT
+async function addProduct(){
+  let file = pimage.files[0];
+  let img = file ? await getBase64(file) : "";
+
+  db.collection("products").add({
+    name:pname.value,
+    price:pprice.value,
+    qty:pqty.value,
+    location:plocation.value,
+    image:img,
+    owner:auth.currentUser.uid
+  });
+}
+
+// LOAD FARMER PRODUCTS
+function loadFarmer(){
+  db.collection("products")
+  .where("owner","==",auth.currentUser.uid)
+  .onSnapshot(snap=>{
+    let out="";
+    snap.forEach(doc=>{
+      let p=doc.data();
+
+      out+=`
+      <div class="card">
+        <img src="${p.image}">
+        <h4>${p.name}</h4>
+        <p>${p.location}</p>
+        <p class="price">₹${p.price}/kg</p>
+      </div>`;
+    });
+    farmerList.innerHTML=out;
+  });
+}
+
+// CART
+function addToCart(name, price, id, owner){
+  cart.push({name, price, id, owner});
+  renderCart();
+}
+
+function renderCart(){
+  let out="";
+  let total=0;
+
+  cart.forEach(i=>{
+    out+=`<p>${i.name} - ₹${i.price}</p>`;
+    total+=Number(i.price);
+  });
+
+  cartUI.innerHTML=out;
+  totalPrice.innerText="Total: ₹"+total;
+}
+
+// PLACE ORDER
+function placeOrder(){
+  if(cart.length===0) return alert("Cart empty");
+
+  cart.forEach(item=>{
+    db.collection("orders").add({
+      name:item.name,
+      price:item.price,
+      productId:item.id,
+      farmer:item.owner,
+      customer:auth.currentUser.email,
+      address:address.value,
+      phone:phone.value,
+      status:"pending"
+    });
+  });
+
+  alert("Order placed 🎉");
+  cart=[];
+  renderCart();
+}
+
+// LOAD PRODUCTS (HIDE ORDERED)
+function loadProducts(){
+  db.collection("orders").get().then(orderSnap=>{
+    let ordered=[];
+
+    orderSnap.forEach(o=>{
+      if(o.data().status!="delivered"){
+        ordered.push(o.data().productId);
+      }
+    });
+
+    db.collection("products").onSnapshot(snap=>{
+      let out="";
+      snap.forEach(doc=>{
+        if(!ordered.includes(doc.id)){
+          let p=doc.data();
+          out+=productCard(p, doc.id);
+        }
+      });
+      productList.innerHTML=out;
+    });
+  });
+}
+
+// PRODUCT CARD
+function productCard(p, id){
+  return `
+  <div class="card">
+    <img src="${p.image}">
+    <h4>${p.name}</h4>
+    <p>${p.location}</p>
+    <p class="price">₹${p.price}/kg</p>
+    <button onclick="addToCart('${p.name}', ${p.price}, '${id}', '${p.owner}')">
+      Add to Cart
+    </button>
+  </div>`;
+}
+
+// FARMER ORDERS + DELIVER BUTTON
+function loadOrders(){
+  db.collection("orders")
+  .where("farmer","==",auth.currentUser.uid)
+  .onSnapshot(snap=>{
+    let out="";
+
+    snap.forEach(doc=>{
+      let o=doc.data();
+
+      out+=`
+      <div class="card">
+        <h4>${o.name}</h4>
+        <p>${o.customer}</p>
+        <p>${o.address}</p>
+        <p>Status: ${o.status}</p>
+        ${
+          o.status==="pending"
+          ? `<button onclick="markDelivered('${doc.id}')">Mark Delivered</button>`
+          : `<p style="color:green;">✔ Delivered</p>`
+        }
+      </div>`;
+    });
+
+    orderList.innerHTML=out;
+  });
+}
+
+function markDelivered(id){
+  db.collection("orders").doc(id).update({status:"delivered"});
+}
+
+// CUSTOMER ORDERS
+function loadMyOrders(){
+  db.collection("orders")
+  .where("customer","==",auth.currentUser.email)
+  .onSnapshot(snap=>{
+    let out="<h3>My Orders</h3>";
+
+    snap.forEach(doc=>{
+      let o=doc.data();
+      out+=`
+      <div class="card">
+        <h4>${o.name}</h4>
+        <p>Status: ${o.status}</p>
+      </div>`;
+    });
+
+    myOrders.innerHTML=out;
+  });
+}
+</script>
+
+</body>
+</html>
